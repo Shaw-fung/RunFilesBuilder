@@ -34,41 +34,53 @@ jobs:
           FILE_PREFIXES=("passwall" "chinadns-ng" "dns2socks" "hysteria" "ipt2socks" "microsocks" "naiveproxy" "redsocks2" "shadowsocksr-libev" "shadowsocks-rust" "shadow-tls" "simple-obfs-client" "tcping" "trojan" "tuic-client" "v2ray-plugin" "xray-core" "dns2tcp" "lua-neturl" "mosdns" "shadowsocks-libev-ss-server")
           EXCLUDE_PREFIXES=("luci-app-chinadns-ng" "luci-app-microsocks" "luci-app-mosdns" "luci-app-naiveproxy" "luci-app-redsocks2" "luci-app-shadowsocks")
 
+          # 以下 helloworld 专属包不在官方 ImmortalWrt 24.10 feed, 从 25.12 kiddin9 兜底
+          HELLO_PREFIXES=("shadowsocksr-libev" "shadowsocks-libev-ss-server")
+
           for ARCH in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
             mkdir -p "ipk-$ARCH/depends" "ipk-$ARCH/main"
-            BASE_URL="https://dl.openwrt.ai/packages-24.10/${ARCH}/kiddin9/"
-            echo "Fetching $ARCH kiddin9 from $BASE_URL"
+            # 官方 ImmortalWrt 24.10 feeds (packages + base + luci) —— 稳定持续维护
+            # (dl.openwrt.ai 已下架 packages-24.10, 故不再使用)
+            for feed in packages base luci; do
+              BASE_URL="https://downloads.immortalwrt.org/releases/packages-24.10/${ARCH}/${feed}/"
+              echo "Fetching $ARCH 24.10 ${feed} from $BASE_URL"
+              page=$(wget -qO- "$BASE_URL")
+              while IFS= read -r LINE; do
+                for PREFIX in "${FILE_PREFIXES[@]}"; do
+                  if [[ "$LINE" == *"$PREFIX"* ]]; then
+                    FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
+                    [[ -z "$FILE" || "$FILE" != *.ipk ]] && continue
+                    skip=false
+                    for exclude_prefix in "${EXCLUDE_PREFIXES[@]}"; do
+                      [[ "$FILE" == $exclude_prefix* ]] && { skip=true; break; }
+                    done
+                    for hp in "${HELLO_PREFIXES[@]}"; do
+                      [[ "$FILE" == $hp* ]] && { skip=true; break; }
+                    done
+                    $skip && continue
+                    FILE_URL="${BASE_URL}${FILE}"
+                    echo "⬇️ $ARCH (24.10 ${feed}): $FILE"
+                    curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
+                  fi
+                done
+              done <<< "$page"
+            done
+
+            # helloworld 专属包兜底: 从仍存活的 dl.openwrt.ai 25.12 kiddin9 feed 获取
+            BASE_URL="https://dl.openwrt.ai/packages-25.12/${ARCH}/kiddin9/"
+            echo "Fetching $ARCH helloworld fallback from $BASE_URL"
             page=$(wget -qO- "$BASE_URL")
             while IFS= read -r LINE; do
-              for PREFIX in "${FILE_PREFIXES[@]}"; do
-                if [[ "$LINE" == *"$PREFIX"* ]]; then
+              for hp in "${HELLO_PREFIXES[@]}"; do
+                if [[ "$LINE" == *"$hp"* ]]; then
                   FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
-                  [[ -z "$FILE" ]] && continue
-                  exclude_file=false
-                  for exclude_prefix in "${EXCLUDE_PREFIXES[@]}"; do
-                    if [[ "$FILE" == $exclude_prefix* ]]; then
-                      exclude_file=true
-                      break
-                    fi
-                  done
-                  if $exclude_file; then
-                    continue
-                  fi
+                  [[ -z "$FILE" || "$FILE" != *.ipk ]] && continue
                   FILE_URL="${BASE_URL}${FILE}"
-                  echo "⬇️ $ARCH (24.10): $FILE"
+                  echo "⬇️ $ARCH (24.10 helloworld): $FILE"
                   curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
                 fi
               done
             done <<< "$page"
-
-            # 处理 ~ 字符
-            pushd "ipk-$ARCH/depends" >/dev/null
-            for f in *~*.ipk; do
-              [ -e "$f" ] || continue
-              new_f=$(echo "$f" | tr '~' '-')
-              [ "$f" != "$new_f" ] && mv "$f" "$new_f"
-            done
-            popd >/dev/null
           done
 
           # 下载 luci-app (24.10 ipk 版)
@@ -117,15 +129,6 @@ jobs:
                 fi
               done
             done <<< "$page"
-
-            # 处理 ~ 字符
-            pushd "apk-$ARCH/depends" >/dev/null
-            for f in *~*.ipk; do
-              [ -e "$f" ] || continue
-              new_f=$(echo "$f" | tr '~' '-')
-              [ "$f" != "$new_f" ] && mv "$f" "$new_f"
-            done
-            popd >/dev/null
           done
 
           # 下载 luci-app (25.12 apk 版)

@@ -26,8 +26,8 @@ jobs:
         run: |
           for ARCH in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
             mkdir -p "ipk-$ARCH"
-            # dufs 二进制从 packages
-            BASE_URL="https://dl.openwrt.ai/packages-24.10/${ARCH}/packages/"
+            # dufs 二进制从官方 packages feed
+            BASE_URL="https://downloads.immortalwrt.org/releases/packages-24.10/${ARCH}/packages/"
             page_content=$(curl -s "$BASE_URL")
             for prefix in dufs; do
               match=$(echo "$page_content" | grep -oP 'href="\K[^"]+\.ipk' | grep "^${prefix}_" | head -n1)
@@ -38,18 +38,14 @@ jobs:
                 echo "⚠️ $ARCH: not found: $prefix"
               fi
             done
-            # luci-app 从 kiddin9
-            BASE_URL="https://dl.openwrt.ai/packages-24.10/${ARCH}/kiddin9/"
+            # luci-app 从官方 luci feed
+            BASE_URL="https://downloads.immortalwrt.org/releases/packages-24.10/${ARCH}/luci/"
             page_content=$(curl -s "$BASE_URL")
             for prefix in luci-app-dufs luci-i18n-dufs-zh-cn; do
               match=$(echo "$page_content" | grep -oP 'href="\K[^"]+\.ipk' | grep "^${prefix}_" | head -n1)
               if [ -n "$match" ]; then
                 echo "⬇️ $ARCH (24.10): $match"
                 curl -sL -o "ipk-${ARCH}/${match}" "${BASE_URL}${match}"
-                if echo "$match" | grep -q '~'; then
-                  new_name=$(basename "$match" | tr '~' '-')
-                  mv "ipk-${ARCH}/${match}" "ipk-${ARCH}/${new_name}"
-                fi
               else
                 echo "⚠️ $ARCH: not found: $prefix"
               fi
@@ -80,10 +76,6 @@ jobs:
               if [ -n "$match" ]; then
                 echo "⬇️ $ARCH (25.12): $match"
                 curl -sL -o "apk-${ARCH}/${match}" "${BASE_URL}${match}"
-                if echo "$match" | grep -q '~'; then
-                  new_name=$(basename "$match" | tr '~' '-')
-                  mv "apk-${ARCH}/${match}" "apk-${ARCH}/${new_name}"
-                fi
               else
                 echo "⚠️ $ARCH: not found: $prefix"
               fi
