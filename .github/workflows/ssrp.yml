@@ -23,75 +23,55 @@ jobs:
         run: |
           FILE_PREFIXES=("shadowsocks-libev-ss-server" "dns2tcp" "lua-neturl" "chinadns-ng" "dns2socks" "hysteria" "ipt2socks" "microsocks" "mosdns" "naiveproxy" "redsocks2" "shadowsocksr-libev" "shadowsocks-rust" "shadow-tls" "simple-obfs-client" "tcping" "trojan" "tuic-client" "v2ray-plugin" "xray-core" "luci-app-ssr-plus")
           EXCLUDE_PREFIXES=("luci-app-chinadns-ng" "luci-app-microsocks" "luci-app-mosdns" "luci-app-naiveproxy" "luci-app-redsocks2" "luci-app-shadowsocks")
+          # 以下 helloworld 专属包不在官方 ImmortalWrt 24.10 feed 中, 改从仍存活的 25.12 kiddin9 feed 兜底获取
+          HELLO_PREFIXES=("luci-app-ssr-plus" "shadowsocksr-libev" "shadowsocks-libev-ss-server")
 
           for ARCH in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
             mkdir -p "ipk-$ARCH/depends"
 
-            BASE_URL="https://dl.openwrt.ai/packages-24.10/${ARCH}/kiddin9/"
-            echo "Fetching $ARCH kiddin9 from $BASE_URL"
-            page=$(wget -qO- "$BASE_URL")
-            while IFS= read -r LINE; do
-              for PREFIX in "${FILE_PREFIXES[@]}"; do
-                if [[ "$LINE" == *"$PREFIX"* ]]; then
-                  FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
-                  [[ -z "$FILE" ]] && continue
-                  exclude_file=false
-                  for exclude_prefix in "${EXCLUDE_PREFIXES[@]}"; do
-                    if [[ "$FILE" == $exclude_prefix* ]]; then
-                      exclude_file=true
-                      break
-                    fi
-                  done
-                  if $exclude_file; then
-                    continue
+            # 1) 官方 ImmortalWrt 24.10 feeds (packages + base) —— 稳定持续维护
+            #    (dl.openwrt.ai 已下架 packages-24.10, 故不再使用)
+            for feed in packages base; do
+              BASE_URL="https://downloads.immortalwrt.org/releases/packages-24.10/${ARCH}/${feed}/"
+              echo "Fetching $ARCH 24.10 ${feed} from $BASE_URL"
+              page=$(wget -qO- "$BASE_URL")
+              while IFS= read -r LINE; do
+                for PREFIX in "${FILE_PREFIXES[@]}" "libopenssl3" "libudns"; do
+                  if [[ "$LINE" == *"$PREFIX"* ]]; then
+                    FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
+                    [[ -z "$FILE" || "$FILE" != *.ipk ]] && continue
+                    skip=false
+                    for exclude_prefix in "${EXCLUDE_PREFIXES[@]}"; do
+                      [[ "$FILE" == $exclude_prefix* ]] && { skip=true; break; }
+                    done
+                    # helloworld 专属包不在官方 feed, 跳过, 稍后从 25.12 取
+                    for hp in "${HELLO_PREFIXES[@]}"; do
+                      [[ "$FILE" == $hp* ]] && { skip=true; break; }
+                    done
+                    $skip && continue
+                    FILE_URL="${BASE_URL}${FILE}"
+                    echo "⬇️ $ARCH (24.10 ${feed}): $FILE"
+                    curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
                   fi
-                  FILE_URL="${BASE_URL}${FILE}"
-                  echo "⬇️ $ARCH (24.10): $FILE"
-                  curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
-                fi
-              done
-            done <<< "$page"
-
-            # base 目录
-            BASE_URL="https://dl.openwrt.ai/packages-24.10/${ARCH}/base/"
-            page=$(wget -qO- "$BASE_URL")
-            while IFS= read -r LINE; do
-              for PREFIX in "libopenssl3" "libudns"; do
-                if [[ "$LINE" == *"$PREFIX"* ]]; then
-                  FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
-                  [[ -z "$FILE" ]] && continue
-                  FILE_URL="${BASE_URL}${FILE}"
-                  echo "⬇️ $ARCH (24.10 base): $FILE"
-                  curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
-                fi
-              done
-            done <<< "$page"
-
-            # packages 目录
-            BASE_URL="https://dl.openwrt.ai/packages-24.10/${ARCH}/packages/"
-            page=$(wget -qO- "$BASE_URL")
-            while IFS= read -r LINE; do
-              for PREFIX in "libudns"; do
-                if [[ "$LINE" == *"$PREFIX"* ]]; then
-                  FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
-                  [[ -z "$FILE" ]] && continue
-                  FILE_URL="${BASE_URL}${FILE}"
-                  echo "⬇️ $ARCH (24.10 packages): $FILE"
-                  curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
-                fi
-              done
-            done <<< "$page"
-          done
-
-          # 处理文件名 ~ 字符
-          for ARCH in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
-            pushd "ipk-$ARCH/depends" >/dev/null
-            for f in *~*.ipk; do
-              [ -e "$f" ] || continue
-              new_f=$(echo "$f" | tr '~' '-')
-              [ "$f" != "$new_f" ] && mv "$f" "$new_f"
+                done
+              done <<< "$page"
             done
-            popd >/dev/null
+
+            # 2) helloworld 专属包兜底: 从仍存活的 dl.openwrt.ai 25.12 kiddin9 feed 获取
+            BASE_URL="https://dl.openwrt.ai/packages-25.12/${ARCH}/kiddin9/"
+            echo "Fetching $ARCH helloworld fallback from $BASE_URL"
+            page=$(wget -qO- "$BASE_URL")
+            while IFS= read -r LINE; do
+              for hp in "${HELLO_PREFIXES[@]}"; do
+                if [[ "$LINE" == *"$hp"* ]]; then
+                  FILE=$(echo "$LINE" | grep -oP 'href="\K[^"]*')
+                  [[ -z "$FILE" || "$FILE" != *.ipk ]] && continue
+                  FILE_URL="${BASE_URL}${FILE}"
+                  echo "⬇️ $ARCH (24.10 helloworld): $FILE"
+                  curl -sL --fail "$FILE_URL" -o "ipk-${ARCH}/depends/$(basename $FILE_URL)"
+                fi
+              done
+            done <<< "$page"
           done
 
           # 移除多余文件并移动主程序
@@ -164,16 +144,7 @@ jobs:
             done <<< "$page"
           done
 
-          # 处理文件名 ~ 字符
-          for ARCH in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
-            pushd "apk-$ARCH/depends" >/dev/null
-            for f in *~*.ipk; do
-              [ -e "$f" ] || continue
-              new_f=$(echo "$f" | tr '~' '-')
-              [ "$f" != "$new_f" ] && mv "$f" "$new_f"
-            done
-            popd >/dev/null
-          done
+          # 注意: ~ 是合法的预发布版本分隔符, 不要改写文件名 (避免 apk/opkg 版本匹配失败)
 
           # 移除多余文件并移动主程序
           for ARCH in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4; do
